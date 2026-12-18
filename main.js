@@ -15,6 +15,7 @@ var indexer = null;
 var indexerPromise = null;
 var shortcut = settingsLib.DEFAULT_SHORTCUT;
 var searchShortcut = settingsLib.DEFAULT_SEARCH_SHORTCUT;
+var nodeActiveShortcut = settingsLib.DEFAULT_NODE_ACTIVE_SHORTCUT;
 var settingsPath = null;
 var attached = new Map();
 var onWindowCreated = null;
@@ -147,6 +148,94 @@ function loadProjectSettings (projectPath) {
   return loaded;
 }
 
+// -----------------------------------------------------------------------------
+// 节点显隐切换（参考 Quick Editor 的 Q 键功能）
+// -----------------------------------------------------------------------------
+
+/**
+ * 渲染进程探测脚本：判断当前焦点是否处于文本编辑状态。
+ * 会下钻同进程 iframe 与 shadow DOM；无法确认时保守返回 true（跳过切换）。
+ */
+var INPUT_STATE_PROBE = [
+  '(function () {',
+  '  try {',
+  '    var el = document.activeElement;',
+  '    var depth = 0;',
+  '    while (el && depth < 8) {',
+  '      var t = String(el.tagName || "").toLowerCase();',
+  '      if (t === "iframe") {',
+  '        var doc;',
+  '        try { doc = el.contentDocument; } catch (e) { doc = null; }',
+  '        if (!doc) { return true; }',
+  '        el = doc.activeElement || doc.body;',
+  '        depth++;',
+  '        continue;',
+  '      }',
+  '      var sr = el.shadowRoot;',
+  '      if (sr && sr.activeElement) { el = sr.activeElement; depth++; continue; }',
+  '      break;',
+  '    }',
+  '    if (!el) { return false; }',
+  '    var tag = String(el.tagName || "").toLowerCase();',
+  '    if (tag === "input" || tag === "textarea" || tag === "select") { return true; }',
+  '    if (el.isContentEditable) { return true; }',
+  '    return false;',
+  '  } catch (e) { return true; }',
+  '})()',
+].join('\n');
+
+function isFunctionCombo (combo) {
+  var code = String(combo && combo.code || '');
+  var key = String(combo && combo.key || '');
+  return /^F([1-9]|1[0-9]|2[0-4])$/.test(code) || /^F([1-9]|1[0-9]|2[0-4])$/.test(key);
+}
+
+/**
+ * 切换选中节点显隐：先在按键来源的渲染进程探测输入状态，非编辑状态才调用场景脚本。
+ * 纯字母单键不吞事件，避免打断正常输入。
+ */
+function toggleNodeActiveFromInput (event) {
+  var wc = event && event.sender;
+  if (!wc || typeof wc.executeJavaScript !== 'function' || wc.isDestroyed()) {
+    return;
+  }
+
+  var done = false;
+  var run = function (typing) {
+    if (done) {
+      return;
+    }
+    done = true;
+    if (typing || disposed || wc.isDestroyed()) {
+      return;
+    }
+    safeGet(function () {
+      Editor.Scene.callSceneScript(PKG_NAME, 'toggle-node-active', {}, function (err) {
+        if (err) {
+          log('toggle node active failed: ' + err);
+        }
+      });
+    });
+  };
+
+  try {
+    wc.executeJavaScript(INPUT_STATE_PROBE, false).then(function (typing) {
+      run(!!typing);
+    }).catch(function () {
+      // 探测失败：保守跳过
+    });
+  } catch (e) {
+    // 旧版 Electron 回调形式
+    try {
+      wc.executeJavaScript(INPUT_STATE_PROBE, false, function (err, typing) {
+        run(!err && !!typing);
+      });
+    } catch (e2) {
+      log('input state probe unavailable: ' + (e2 && e2.message));
+    }
+  }
+}
+
 function reply (event, data) {
   if (event && typeof event.reply === 'function') {
     event.reply(null, data);
@@ -187,6 +276,7 @@ function ensureIndexer () {
         var loaded = loadProjectSettings(projectPath);
         shortcut = loaded.shortcut;
         searchShortcut = loaded.searchShortcut;
+        nodeActiveShortcut = loaded.nodeActiveShortcut || settingsLib.DEFAULT_NODE_ACTIVE_SHORTCUT;
       }
 
       var importsDir = projectPath ? nodePath.join(projectPath, 'library', 'imports') : '';
@@ -286,6 +376,19 @@ function attachWindow (win) {
         // ignore
       }
       openSearchWindow();
+      return;
+    }
+    if (settingsLib.matchShortcut(input, nodeActiveShortcut)) {
+      // 纯字母单键不吞事件；带修饰键/功能键时按普通快捷键处理
+      if (nodeActiveShortcut.ctrl || nodeActiveShortcut.alt ||
+          nodeActiveShortcut.meta || isFunctionCombo(nodeActiveShortcut)) {
+        try {
+          event.preventDefault();
+        } catch (e) {
+          // ignore
+        }
+      }
+      toggleNodeActiveFromInput(event);
       return;
     }
     if (!settingsLib.matchShortcut(input, shortcut)) {
@@ -418,6 +521,24 @@ function setupGlobalFallback () {
     }
     triggerFind('hotkey');
   });
+
+  // 纯字母单键绝不注册系统级快捷键（会劫持系统所有输入），
+  // 仅在带修饰键/功能键时回退注册；此路径无渲染进程可探测，直接切换
+  if (settingsLib.isGlobalSafe(nodeActiveShortcut)) {
+    registerGlobalFallback(settingsLib.toAccelerator(nodeActiveShortcut), function () {
+      var focused = electron.BrowserWindow.getFocusedWindow();
+      if (!focused) {
+        return;
+      }
+      safeGet(function () {
+        Editor.Scene.callSceneScript(PKG_NAME, 'toggle-node-active', {}, function (err) {
+          if (err) {
+            log('toggle node active failed: ' + err);
+          }
+        });
+      });
+    });
+  }
 }
 
 function registerGlobalFallback (accelerator, handler) {
@@ -1345,6 +1466,7 @@ function persistSettings () {
     settingsLib.save(settingsPath, {
       shortcut: shortcut,
       searchShortcut: searchShortcut,
+      nodeActiveShortcut: nodeActiveShortcut,
     });
     return true;
   } catch (e) {
@@ -1367,6 +1489,7 @@ module.exports = {
       var loaded = loadProjectSettings(projectPath);
       shortcut = loaded.shortcut;
       searchShortcut = loaded.searchShortcut;
+      nodeActiveShortcut = loaded.nodeActiveShortcut || settingsLib.DEFAULT_NODE_ACTIVE_SHORTCUT;
     }
 
     attachAllWindows();
@@ -1571,7 +1694,11 @@ module.exports = {
     },
 
     'get-settings': function (event) {
-      reply(event, { shortcut: shortcut, searchShortcut: searchShortcut });
+      reply(event, {
+        shortcut: shortcut,
+        searchShortcut: searchShortcut,
+        nodeActiveShortcut: nodeActiveShortcut,
+      });
     },
 
     'set-shortcut': function (event, payload) {
@@ -1596,6 +1723,26 @@ module.exports = {
 
     'set-search-shortcut': function (event, payload) {
       reply(event, applySearchShortcut(payload));
+    },
+
+    'set-node-active-shortcut': function (event, payload) {
+      var combo = settingsLib.normalize(payload, true);
+      if (!combo) {
+        reply(event, { ok: false, error: 'INVALID_SHORTCUT' });
+        return;
+      }
+
+      var previous = nodeActiveShortcut;
+      nodeActiveShortcut = combo;
+      if (!persistSettings()) {
+        nodeActiveShortcut = previous;
+        reply(event, { ok: false, error: 'SAVE_FAILED' });
+        return;
+      }
+
+      refreshGlobalFallback();
+      log('node active shortcut changed to ' + combo.label);
+      reply(event, { ok: true, shortcut: combo });
     },
 
     'rebuild-index': function (event) {

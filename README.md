@@ -5,6 +5,7 @@
 - **资源引用查找**：选中资源后，查出「谁在引用它」，并可直接定位到引用资源，乃至预制体里的具体节点。
 - **资源引用管理**：按检索范围扫描「未被引用的资源」，支持批量勾选与清理（同时删除 `.meta`）。
 - **资源快速查找**：按快捷键（默认 `F1`）调出搜索窗，按名称检索项目内的资源与文件夹，或粘贴完整 UUID 直接定位资源。
+- **切换节点显隐**：按 `Q`（默认）在场景里切换当前选中节点的激活状态（参考 Quick Editor 的 Q 键功能，多选时统一切换）。
 
 引用数据来自编辑器导入产物 `library/imports` 中的序列化 JSON，不依赖运行时，也不修改项目资源（清理操作除外）。
 
@@ -85,12 +86,20 @@
 3. 在结果列表中勾选要清理的资源（点击整行只是定位，勾选需点左侧复选框；骨骼组按整组处理）。
 4. 点击「清理资源」，确认后删除文件与 `.meta`。
 
+### 切换节点显隐
+
+1. 在层级管理器或场景中选中一个或多个节点。
+2. 按 `Q`（默认）：以第一个选中节点的激活状态为基准，把所有选中节点统一切换为相反状态。
+3. 在输入框中打字时按 `q` 不会触发（内部会探测焦点是否处于文本编辑状态）。
+4. 改键：编辑 `local/res-cite-tool/settings.json` 的 `nodeActiveShortcut`（支持字母/数字单键或带修饰键组合），保存后重启 Creator 生效。
+
 ## 目录结构
 
 ```
 res-cite-tool/
-├── package.json          # 扩展清单：菜单、两个面板（panel / panel.unused）与快速查找窗口定义
+├── package.json          # 扩展清单：菜单、两个面板（panel / panel.unused）、场景脚本与快速查找窗口定义
 ├── main.js               # 扩展主进程入口：索引生命周期、快捷键、文件操作、IPC 消息
+├── scene-script.js       # 场景进程脚本：Q 键切换选中节点显隐
 ├── lib/
 │   ├── indexer.js        # 引用索引：全量/增量构建、缓存、查询、未引用扫描、骨骼组与自动图集保护
 │   ├── extract.js        # 从 library/imports 序列化文本提取 UUID 引用（完整/压缩 UUID、__type__）
@@ -110,7 +119,7 @@ res-cite-tool/
 
 运行时数据写在**项目**的 `local/res-cite-tool/` 下（不属于本仓库）：
 
-- `settings.json`：快捷键配置（引用查找 `shortcut`、快速查找 `searchShortcut`）
+- `settings.json`：快捷键配置（引用查找 `shortcut`、快速查找 `searchShortcut`、切换节点显隐 `nodeActiveShortcut`）
 - `unused-settings.json`：检索范围与文件类型勾选
 - `index-cache.json`：引用索引缓存，删除后下次查询自动全量重建
 
@@ -132,6 +141,7 @@ res-cite-tool/
 | `list-meta` | 列出 `assets` 子目录与文件类型 |
 | `get-unused-settings` / `set-unused-settings` | 读取/保存检索配置 |
 | `get-settings` / `set-shortcut` | 读取/保存快捷键 |
+| `set-node-active-shortcut` | 保存切换节点显隐的快捷键 |
 | `get-status` / `rebuild-index` | 索引状态与手动重建 |
 
 主进程 → 面板：`trigger`（打开并携带当前选中资源）、`progress`（索引构建进度）。

@@ -4,6 +4,7 @@
   "description": "Cocos Creator 2.4.x 资源引用工具：资源引用查找、未引用资源清理",
   "author": "ResCiteTool",
   "main": "main.js",
+  "scene-script": "scene-script.js",
   "main-menu": {
     "i18n:MAIN_MENU.package.title/资源引用工具/资源引用查找": {
       "message": "res-cite-tool:open-panel"
